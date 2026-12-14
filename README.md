@@ -5,7 +5,9 @@ Data and code for the session "Transcriptomics in evo-devo" of the course "New t
 ## Repository structure
 
 - **data/**: RNA-seq and ATAC-seq datasets used in the session (`rnaseq_counts.txt`, `atac_counts.txt`).
-- **course_code/**: R Markdown file (`NewTech_EvoDevo_mfuzz_activity.Rmd`) with the analysis workflow.
+- **course_code/**: R Markdown files with the analysis workflow:
+  - `NewTech_EvoDevo_mfuzz_activity_stepbystep.Rmd`: step-by-step version.
+  - `NewTech_EvoDevo_mfuzz_activity_compact.Rmd`: same analysis with reusable functions.
 
 ## Requirements
 
@@ -15,7 +17,7 @@ Data and code for the session "Transcriptomics in evo-devo" of the course "New t
 ## Usage
 
 1. Download or clone this repository.
-2. Open the `.Rmd` file in RStudio.
+2. Open one of the `.Rmd` files in RStudio.
 3. In the first chunk, set `data_path` (the folder with the input files) and `wd` (the folder where your results will be saved).
 4. Run the chunks in order, or click Knit.
 
