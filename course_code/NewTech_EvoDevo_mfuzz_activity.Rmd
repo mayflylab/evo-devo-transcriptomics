@@ -8,7 +8,7 @@ output:
     theme: flatly
 ---
 
-````{r terminal_parameters, include=FALSE, warning=FALSE}
+```{r terminal_parameters, include=FALSE, warning=FALSE}
 # Get your working directory (where you have your data):
 wd <- "D:/User/Downloads/Workshop_Madrid_dec2023/Workshop_Madrid_dec2023"
 ```
