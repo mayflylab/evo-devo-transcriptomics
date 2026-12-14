@@ -1,0 +1,298 @@
+---
+title: "Study of evolutionary novelties in mayfly: Mfuzz clustering (step by step)"
+date: "`r format(Sys.time(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: flatly
+---
+
+## Paths
+
+Two paths must be defined before running anything:
+
+- **`data_path`**: the folder where your input files are (`rnaseq_counts.txt` and `atac_counts.txt`). We only read from it.
+- **`wd`**: your working directory. It is the folder where R works and saves all results (`images/` and `stats/`). If it does not exist, it will be created.
+
+```{r terminal_parameters}
+# EDIT THESE TWO LINES
+data_path <- "/path/to/your/input/files/"
+wd        <- "/path/to/where/you/want/your/results/"
+
+# Analysis options
+optimize <- FALSE   # TRUE to estimate m and the number of clusters (slow)
+seed     <- 123     # makes the clustering reproducible
+```
+
+```{r setup, include=FALSE}
+# Resolve the data path first (it must exist), then create and move to the wd
+data_path <- normalizePath(data_path, mustWork = TRUE)
+dir.create(wd, showWarnings = FALSE, recursive = TRUE)
+wd <- normalizePath(wd, mustWork = TRUE)
+
+knitr::opts_knit$set(root.dir = wd)
+knitr::opts_chunk$set(warning = FALSE, message = FALSE, echo = TRUE)
+
+setwd(wd)
+imgdir  <- "images"
+statdir <- "stats"
+dir.create(imgdir,  showWarnings = FALSE, recursive = TRUE)
+dir.create(statdir, showWarnings = FALSE, recursive = TRUE)
+```
+
+## Installing and loading libraries
+
+We use Mfuzz through Bioconductor. These lines install a package only if it is missing.
+
+```{r install}
+if (!requireNamespace("BiocManager", quietly = TRUE)) install.packages("BiocManager")
+if (!requireNamespace("Mfuzz", quietly = TRUE)) BiocManager::install("Mfuzz")
+for (p in c("kableExtra", "dplyr")) {
+  if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+}
+```
+
+```{r libraries}
+library(Mfuzz)
+library(Biobase)
+library(kableExtra)
+library(dplyr)
+```
+
+## Mfuzz in RNA-seq data
+
+Mfuzz does **soft clustering** of expression profiles over time (here, developmental stages). Each gene gets a membership value for every cluster, so genes with intermediate profiles are not forced into a single group.
+
+### Step 1. Import data
+
+We need a tab-delimited table of normalized counts: genes in rows, stages in columns.
+
+```{r rna_import}
+rnaseq_counts <- read.delim(file.path(data_path, "rnaseq_counts.txt"),
+                            header = TRUE, row.names = 1)
+head(rnaseq_counts, 5)
+str(rnaseq_counts)
+```
+
+We define the stages in a vector. The order must match the order of the columns.
+
+```{r rna_stages}
+stages <- c("e4", "e6", "e10", "e14", "eN", "mN", "latN", "adult")
+
+# Check: one stage per column
+colnames(rnaseq_counts)
+length(stages) == ncol(rnaseq_counts)
+```
+
+### Step 2. Convert to a matrix
+
+Mfuzz cannot work with a data frame, so we transform it to a matrix.
+
+```{r rna_matrix}
+matrix_rnaseq_counts <- as.matrix(rnaseq_counts)
+class(matrix_rnaseq_counts)
+dim(matrix_rnaseq_counts)
+```
+
+### Step 3. Create an ExpressionSet
+
+Mfuzz functions work on `ExpressionSet` objects, a Bioconductor container for expression data.
+
+```{r rna_eset}
+normalizedSet <- ExpressionSet(assayData = matrix_rnaseq_counts)
+normalizedSet
+```
+
+### Step 4. Filter and impute missing values
+
+`filter.NA` removes genes with too many missing values. With `thres = 0.5`, genes with more than 50% of NAs are removed.
+
+```{r rna_filterNA}
+dim(exprs(normalizedSet))                      # before
+mayfly.r <- filter.NA(normalizedSet, thres = 0.5)
+dim(exprs(mayfly.r))                           # after
+```
+
+`fill.NA` replaces the remaining NAs. With `mode = "knnw"` each missing value is estimated from the most similar genes (weighted k-nearest neighbours).
+
+```{r rna_fillNA}
+sum(is.na(exprs(mayfly.r)))                    # NAs before
+mayfly.f <- fill.NA(mayfly.r, mode = "knnw")
+sum(is.na(exprs(mayfly.f)))                    # NAs after
+```
+
+### Step 5. Remove genes without variation
+
+A gene with the same value in all stages has a standard deviation of 0. It cannot be standardised (division by 0) and carries no temporal information, so we remove it.
+
+```{r rna_filterstd}
+dim(exprs(mayfly.f))                           # before
+mayfly.v <- filter.std(mayfly.f, min.std = 0, visu = FALSE)
+dim(exprs(mayfly.v))                           # after
+```
+
+### Step 6. Standardise
+
+We standardise each gene so its mean expression is 0 and its standard deviation is 1. In this way the clustering groups genes by the **shape** of their profile, not by how highly they are expressed.
+
+```{r rna_standardise}
+mayfly.s <- standardise(mayfly.v)
+```
+
+Let's see the effect on one gene.
+
+```{r rna_standardise_check, fig.width=9, fig.height=4}
+gene <- rownames(exprs(mayfly.v))[1]
+
+par(mfrow = c(1, 2))
+plot(exprs(mayfly.v)[gene, ], type = "b", xaxt = "n", xlab = "Stage",
+     ylab = "Expression", main = paste(gene, "(before)"))
+axis(1, at = seq_along(stages), labels = stages)
+plot(exprs(mayfly.s)[gene, ], type = "b", xaxt = "n", xlab = "Stage",
+     ylab = "Standardised expression", main = paste(gene, "(after)"))
+axis(1, at = seq_along(stages), labels = stages)
+par(mfrow = c(1, 1))
+
+round(c(mean = mean(exprs(mayfly.s)[gene, ]), sd = sd(exprs(mayfly.s)[gene, ])), 3)
+```
+
+### Step 7. Choose the parameters
+
+The parameters used in Mfuzz are:
+
+- **Fuzzifier (m)**: controls how fuzzy the clusters are. `mestimate()` gives a data-driven starting value.
+- **Number of clusters (c)**: chosen with `Dmin()`, which reports the minimum distance between cluster centroids for a range of `c`. Look for the point where the curve stops dropping fast.
+
+This step is memory and time demanding. It only runs if you set `optimize <- TRUE` in the paths chunk at the top. Otherwise the values used in the course are applied.
+
+```{r rna_optimize}
+if (optimize) {
+  set.seed(seed)
+  m_est <- mestimate(mayfly.s)
+  print(m_est)
+  Dmin(mayfly.s, m = m_est, crange = seq(4, 40, by = 4), repeats = 3, visu = TRUE)
+}
+```
+
+We define the final parameters for the analysis.
+
+```{r rna_params}
+m       <- 1.43
+cluster <- 30
+```
+
+### Step 8. Run Mfuzz
+
+Mfuzz starts from random cluster centers, so we set a seed to get the same result every time.
+
+```{r rna_mfuzz}
+set.seed(seed)
+mf <- mfuzz(mayfly.s, c = cluster, m = m)
+```
+
+### Step 9. Plot the clusters
+
+```{r rna_plot, fig.width=10, fig.height=10}
+mfuzz.plot2(mayfly.s, cl = mf, mfrow = c(5, 6), time.labels = stages,
+            colo = "fancy", x11 = FALSE)
+```
+
+Save the plot in a PDF.
+
+```{r rna_plot_pdf}
+pdf(file.path(imgdir, "mfuzz_rnaseq_mayfly.pdf"), height = 10, width = 10)
+mfuzz.plot2(mayfly.s, cl = mf, mfrow = c(5, 6), time.labels = stages,
+            colo = "fancy", x11 = FALSE)
+dev.off()
+```
+
+### Step 10. Explore the results
+
+The results are stored in the `mf` object:
+
+- `centers`: final cluster centers.
+- `size`: number of genes per cluster (hard clustering).
+- `cluster`: hard cluster of each gene (the cluster with maximal membership).
+- `membership`: matrix with the membership value of each gene to each cluster.
+
+```{r rna_tables}
+kable(head(mf$centers), digits = 2, caption = "Cluster centers (first 6 clusters)") %>%
+  kable_styling(full_width = FALSE)
+
+kable(head(mf$membership), digits = 3, caption = "Membership (first 6 genes)") %>%
+  kable_styling(full_width = FALSE)
+
+kable(data.frame(cluster = seq_along(mf$size), size = mf$size),
+      caption = "Cluster sizes", row.names = FALSE) %>%
+  kable_styling(full_width = FALSE)
+
+head(mf$cluster, 10)
+```
+
+### Step 11. Save the results
+
+We save the tables for downstream analysis.
+
+```{r rna_save}
+write.table(mf$centers, file.path(statdir, "Center_mfuzz_rnaseq.txt"),
+            sep = "\t", quote = FALSE, col.names = NA)
+write.table(mf$membership, file.path(statdir, "Membership_mfuzz_rnaseq.txt"),
+            sep = "\t", quote = FALSE, col.names = NA)
+write.table(data.frame(cluster = seq_along(mf$size), size = mf$size),
+            file.path(statdir, "Size_mfuzz_rnaseq.txt"),
+            sep = "\t", quote = FALSE, row.names = FALSE)
+
+# One table with the cluster of each gene and how sure we are (max membership)
+gene_clusters <- data.frame(
+  gene       = names(mf$cluster),
+  cluster    = as.integer(mf$cluster),
+  membership = apply(mf$membership, 1, max)
+)
+write.table(gene_clusters, file.path(statdir, "Cluster_mfuzz_rnaseq.txt"),
+            sep = "\t", quote = FALSE, row.names = FALSE)
+head(gene_clusters)
+```
+
+Genes that belong to a cluster with high confidence (membership above 0.5) are the best candidates for downstream analysis (GO enrichment, TF enrichment, etc.).
+
+```{r rna_core}
+core_genes <- acore(mayfly.s, mf, min.acore = 0.5)
+names(core_genes) <- paste0("cluster_", seq_along(core_genes))
+core_tbl <- bind_rows(core_genes, .id = "cluster")
+write.table(core_tbl, file.path(statdir, "Core_genes_mfuzz_rnaseq.txt"),
+            sep = "\t", quote = FALSE, row.names = FALSE)
+head(core_tbl)
+```
+
+## Mfuzz in ATAC-seq data
+
+Now it is your turn. Chromatin accessibility peaks play the role of genes. First, import the data and define the stages.
+
+```{r atac_import}
+atac_counts <- read.delim(file.path(data_path, "atac_counts.txt"),
+                          header = TRUE, row.names = 1)
+matrix_atac_counts <- as.matrix(atac_counts)
+
+stages_atac <- c("emb4", "emb6", "emb8", "emb10", "emb12", "emb14")
+
+head(atac_counts, 5)
+length(stages_atac) == ncol(atac_counts)
+```
+
+**Exercise.** Repeat steps 3 to 11 with the ATAC-seq data:
+
+1. Create the `ExpressionSet`.
+2. Filter NAs, impute, remove genes without variation and standardise.
+3. Choose `m` and the number of clusters (try `optimize <- TRUE`).
+4. Run Mfuzz, plot, and save the results with `atac` in the file names.
+
+Hint: you can reuse the code above by changing the names of the objects.
+
+## Session info
+
+We show the software versions used. This is an important step to ensure reproducibility.
+
+```{r session}
+sessionInfo()
+```
