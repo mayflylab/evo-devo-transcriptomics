@@ -1,19 +1,24 @@
 # Transcriptomics in evo-devo
 
-This repository contains data and resources for the "transcriptomics in evo-devo" session in the "new technologies for developmental evolutionary biology studies" course.
+Data and code for the session "Transcriptomics in evo-devo" of the course "New technologies for developmental evolutionary biology studies".
 
-## Repository Structure
+## Repository structure
 
-- **data/**: Contains all the datasets used during the course for RNA-seq analysis in the context of evolutionary developmental biology.
-- **course_code/**: An R Markdown file (`.rmd`) with the code and analysis workflows used in the course session.
+- **data/**: RNA-seq and ATAC-seq datasets used in the session (`rnaseq_counts.txt`, `atac_counts.txt`).
+- **course_code/**: R Markdown file (`NewTech_EvoDevo_mfuzz_activity.Rmd`) with the analysis workflow.
+
+## Requirements
+
+- R and RStudio
+- Internet connection (missing R packages are installed on the first run)
 
 ## Usage
 
-1. Download or clone the repository to access the data and course materials.
-2. Open the R Markdown file in RStudio or any compatible environment to run the code and explore the analysis.
-3. The data folder contains all relevant datasets to be used during the course.
+1. Download or clone this repository.
+2. Open the `.Rmd` file in RStudio.
+3. In the first chunk, set `data_path` (the folder with the input files) and `wd` (the folder where your results will be saved).
+4. Run the chunks in order, or click Knit.
 
 ## License
 
-This repository is shared for educational purposes
-
+This repository is licensed under the GNU General Public License v3.0. See the [LICENSE](LICENSE) file for details.
